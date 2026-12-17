@@ -76,7 +76,10 @@ export const addRow = async (sheetName, data) => {
 /* =========================================================
    UPDATE ROW BY ID
 ========================================================= */
-export const updateRowById = async (sheetName, id, updates) => {
+// idColumn: most sheets use "id", but the Orders sheet uses
+// "OrderID". Before this fix the function always looked for
+// "id", so every order update failed with "ID column not found".
+export const updateRowById = async (sheetName, id, updates, idColumn = "id") => {
   try {
     const response = await sheets.spreadsheets.values.get({
       spreadsheetId: ENV.GOOGLE_SHEET_ID,
@@ -89,9 +92,9 @@ export const updateRowById = async (sheetName, id, updates) => {
     }
 
     const headers = rows[0];
-    const idIndex = headers.indexOf("id");
+    const idIndex = headers.indexOf(idColumn);
     if (idIndex === -1) {
-      throw new Error("ID column not found");
+      throw new Error(`ID column "${idColumn}" not found`);
     }
 
     const rowIndex = rows.findIndex(
@@ -126,7 +129,7 @@ export const updateRowById = async (sheetName, id, updates) => {
 /* =========================================================
    DELETE ROW BY ID
 ========================================================= */
-export const deleteRowById = async (sheetName, id) => {
+export const deleteRowById = async (sheetName, id, idColumn = "id") => {
   try {
     const response = await sheets.spreadsheets.values.get({
       spreadsheetId: ENV.GOOGLE_SHEET_ID,
@@ -135,7 +138,7 @@ export const deleteRowById = async (sheetName, id) => {
 
     const rows = response.data.values;
     const headers = rows[0];
-    const idIndex = headers.indexOf("id");
+    const idIndex = headers.indexOf(idColumn);
 
     const rowIndex = rows.findIndex(
       (row, index) => index !== 0 && row[idIndex] === id

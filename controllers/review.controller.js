@@ -1,10 +1,17 @@
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 import {
   getAllRows,
   addRow,
   updateRowById,
   deleteRowById
 } from "../services/google-sheet.service.js";
+
+import {
+  normalizeIndianPhone,
+  isNonEmptyString,
+  isValidRating,
+  REVIEW_DECISIONS
+} from "../utils/validate.js";
 
 /* =========================================================
    GOOGLE SHEET CONFIG
@@ -18,19 +25,26 @@ export const submitReview = async (req, res) => {
   try {
     const { name, phone, rating, review } = req.body;
 
-    if (!name || !phone || !rating || !review) {
+    const cleanPhone = normalizeIndianPhone(phone);
+    if (
+      !isNonEmptyString(name, 100) ||
+      !cleanPhone ||
+      !isValidRating(rating) ||
+      !isNonEmptyString(review, 1000)
+    ) {
       return res.status(400).json({
         success: false,
-        message: "All fields are required"
+        message:
+          "Valid name, 10-digit mobile number, rating (1-5) and review text are required."
       });
     }
 
     const reviewRow = {
-      id: uuidv4(),
-      Name: name,
-      Phone: phone,
-      Rating: rating,
-      Review: review,
+      id: randomUUID(),
+      Name: name.trim(),
+      Phone: cleanPhone,
+      Rating: Number(rating),
+      Review: review.trim(),
       Approved: "NO",
       CreatedAt: new Date().toISOString()
     };
@@ -41,7 +55,6 @@ export const submitReview = async (req, res) => {
       success: true,
       message: "Review submitted successfully"
     });
-
   } catch (error) {
     console.error("Submit review error:", error.message);
     res.status(500).json({
@@ -57,13 +70,12 @@ export const submitReview = async (req, res) => {
 export const getApprovedReviews = async (req, res) => {
   try {
     const reviews = await getAllRows(SHEET_NAME);
-    const approved = reviews.filter(r => r.Approved === "YES");
+    const approved = reviews.filter((r) => r.Approved === "YES");
 
     res.json({
       success: true,
       data: approved
     });
-
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -83,7 +95,6 @@ export const getAllReviews = async (req, res) => {
       success: true,
       data: reviews
     });
-
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -100,15 +111,21 @@ export const approveReview = async (req, res) => {
     const { id } = req.params;
     const { approved } = req.body; // YES / NO
 
+    if (!REVIEW_DECISIONS.includes(approved)) {
+      return res.status(400).json({
+        success: false,
+        message: "approved must be YES or NO"
+      });
+    }
+
     await updateRowById(SHEET_NAME, id, {
-      Approved: approved === "YES" ? "YES" : "NO"
+      Approved: approved
     });
 
     res.json({
       success: true,
       message: "Review status updated"
     });
-
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -130,7 +147,6 @@ export const deleteReview = async (req, res) => {
       success: true,
       message: "Review deleted successfully"
     });
-
   } catch (error) {
     res.status(500).json({
       success: false,

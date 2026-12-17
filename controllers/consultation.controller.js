@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 import {
   createRazorpayOrder,
   verifyPaymentSignature,
@@ -10,6 +10,14 @@ import {
   getAllRows,
   updateRowById
 } from "../services/google-sheet.service.js";
+
+import {
+  normalizeIndianPhone,
+  isNonEmptyString,
+  isValidEmail,
+  CONSULTATION_TYPES,
+  CONSULTATION_STATUSES
+} from "../utils/validate.js";
 
 /* =========================================================
    GOOGLE SHEET CONFIG
@@ -29,19 +37,37 @@ export const createConsultation = async (req, res) => {
       problem
     } = req.body;
 
-    // 🔐 Validation
-    if (!name || !phone || !consultationType || !problem) {
+    // Validation — reject bad input with a clear 400 instead of
+    // passing it to Razorpay / Google Sheets.
+    const cleanPhone = normalizeIndianPhone(phone);
+    if (
+      !isNonEmptyString(name, 100) ||
+      !cleanPhone ||
+      !CONSULTATION_TYPES.includes(consultationType) ||
+      !isNonEmptyString(problem, 1000) ||
+      !isValidEmail(email)
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Required fields missing"
+        message:
+          "Valid name, 10-digit Indian mobile number, consultation type (audio/video) and problem are required."
       });
     }
 
-    // 💰 Secure amount calculation
-    const amount = getConsultationAmount(consultationType);
-    const consultationId = uuidv4();
+    // Amount is calculated server-side only — never trust the client.
+    let amount;
+    try {
+      amount = getConsultationAmount(consultationType);
+    } catch (error) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid consultation type"
+      });
+    }
 
-    // 💳 Create Razorpay Order
+    const consultationId = randomUUID();
+
+    // Create Razorpay Order
     const razorpayOrder = await createRazorpayOrder({
       amount,
       receipt: `consult_${consultationId}`,
@@ -51,14 +77,14 @@ export const createConsultation = async (req, res) => {
       }
     });
 
-    // 📝 Save initial data to Google Sheet
+    // Save initial data to Google Sheet
     const row = {
       id: consultationId,
-      Name: name,
-      Phone: phone,
-      Email: email || "",
+      Name: name.trim(),
+      Phone: cleanPhone,
+      Email: email ? email.trim() : "",
       ConsultationType: consultationType,
-      Problem: problem,
+      Problem: problem.trim(),
       Amount: amount,
       PaymentStatus: "PENDING",
       TransactionId: "",
@@ -75,9 +101,8 @@ export const createConsultation = async (req, res) => {
       consultationId,
       razorpayOrder
     });
-
   } catch (error) {
-    console.error("❌ Create consultation error:", error);
+    console.error("Create consultation error:", error);
     return res.status(500).json({
       success: false,
       message: "Failed to create consultation"
@@ -132,9 +157,8 @@ export const verifyConsultationPayment = async (req, res) => {
       success: true,
       message: "Consultation payment verified successfully"
     });
-
   } catch (error) {
-    console.error("❌ Verify payment error:", error);
+    console.error("Verify payment error:", error);
     return res.status(500).json({
       success: false,
       message: "Payment verification failed"
@@ -147,16 +171,21 @@ export const verifyConsultationPayment = async (req, res) => {
 ========================================================= */
 export const getConsultationsByPhone = async (req, res) => {
   try {
-    const { phone } = req.params;
+    const phone = normalizeIndianPhone(req.params.phone);
+    if (!phone) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid 10-digit mobile number required"
+      });
+    }
 
     const rows = await getAllRows(SHEET_NAME);
-    const userConsultations = rows.filter(r => r.Phone === phone);
+    const userConsultations = rows.filter((r) => r.Phone === phone);
 
     return res.json({
       success: true,
       data: userConsultations
     });
-
   } catch (error) {
     return res.status(500).json({
       success: false,
@@ -176,7 +205,6 @@ export const getAllConsultations = async (req, res) => {
       success: true,
       data: rows
     });
-
   } catch (error) {
     return res.status(500).json({
       success: false,
@@ -193,6 +221,13 @@ export const updateConsultationStatus = async (req, res) => {
     const { id } = req.params;
     const { status, scheduledDateTime } = req.body;
 
+    if (!CONSULTATION_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Status must be one of: ${CONSULTATION_STATUSES.join(", ")}`
+      });
+    }
+
     await updateRowById(SHEET_NAME, id, {
       Status: status,
       ScheduledDateTime: scheduledDateTime || ""
@@ -202,7 +237,6 @@ export const updateConsultationStatus = async (req, res) => {
       success: true,
       message: "Consultation updated successfully"
     });
-
   } catch (error) {
     return res.status(500).json({
       success: false,

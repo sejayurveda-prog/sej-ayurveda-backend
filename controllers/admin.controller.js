@@ -2,6 +2,11 @@ import {
   getAllRows,
   updateRowById
 } from "../services/google-sheet.service.js";
+import { sendMail } from "../services/mail.service.js";
+
+/* NOTE: this file previously called sendMail() without importing
+   it, so GET /api/admin/test-mail crashed with a ReferenceError.
+   Fixed by importing it above. */
 
 /* =========================================================
    SHEET NAMES (MUST MATCH GOOGLE SHEET TAB NAMES)
@@ -28,11 +33,11 @@ export const getDashboardStats = async (req, res) => {
     const totalConsultations = consultations.length;
 
     const pendingOrders = orders.filter(
-      o => o.PaymentStatus !== "PAID"
+      (o) => o.PaymentStatus !== "PAID"
     ).length;
 
     const pendingConsultations = consultations.filter(
-      c => c.Status !== "COMPLETED"
+      (c) => c.Status !== "COMPLETED"
     ).length;
 
     const totalRevenue = orders.reduce(
@@ -50,7 +55,6 @@ export const getDashboardStats = async (req, res) => {
         totalRevenue
       }
     });
-
   } catch (error) {
     console.error("Dashboard stats error:", error.message);
     return res.status(500).json({
@@ -74,7 +78,6 @@ export const getRecentOrders = async (req, res) => {
       success: true,
       data: recent
     });
-
   } catch (error) {
     return res.status(500).json({
       success: false,
@@ -97,7 +100,6 @@ export const getRecentConsultations = async (req, res) => {
       success: true,
       data: recent
     });
-
   } catch (error) {
     return res.status(500).json({
       success: false,
@@ -114,15 +116,12 @@ export const getPendingReviews = async (req, res) => {
   try {
     const reviews = await getAllRows(SHEETS.REVIEWS);
 
-    const pending = reviews.filter(
-      r => r.Approved === "NO"
-    );
+    const pending = reviews.filter((r) => r.Approved === "NO");
 
     return res.json({
       success: true,
       data: pending
     });
-
   } catch (error) {
     return res.status(500).json({
       success: false,
@@ -156,7 +155,6 @@ export const markConsultationScheduled = async (req, res) => {
       success: true,
       message: "Consultation scheduled successfully"
     });
-
   } catch (error) {
     console.error("Schedule consultation error:", error.message);
     return res.status(500).json({
@@ -165,17 +163,22 @@ export const markConsultationScheduled = async (req, res) => {
     });
   }
 };
+
 /* =========================================================
-   TEST MAIL (ADMIN)
+   TEST MAIL (ADMIN ONLY)
    GET /api/admin/test-mail
+   NOTE: the old public route GET /api/admin/test-mail-public
+   was REMOVED (Dec 2026). Anyone on the internet could hit
+   it and make the server send mail to sejayurveda@gmail.com
+   as often as they liked. Test mail is admin-only now.
 ========================================================= */
 export const testMail = async (req, res, next) => {
   try {
     await sendMail({
       to: "sejayurveda@gmail.com",
-      subject: "SEJ Ayurveda – Mail Test ✅",
+      subject: "SEJ Ayurveda – Mail Test",
       html: `
-        <h2>Mail system working 🚀</h2>
+        <h2>Mail system working</h2>
         <p>This mail is sent from <b>Render deployed backend</b>.</p>
       `
     });
@@ -184,28 +187,8 @@ export const testMail = async (req, res, next) => {
       success: true,
       message: "Test mail sent successfully"
     });
-
   } catch (error) {
     console.error("Test mail error:", error.message);
     next(error);
-  }
-};
-export const testMailPublic = async (req, res) => {
-  try {
-    await sendMail({
-      to: "sejayurveda@gmail.com",
-      subject: "SEJ Public Mail Test ✅",
-      html: "<h2>Mail working (Public Test) 🚀</h2>"
-    });
-
-    res.json({
-      success: true,
-      message: "Public test mail sent"
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "Mail failed"
-    });
   }
 };

@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 import {
   getAllRows,
   addRow,
@@ -6,10 +6,21 @@ import {
   deleteRowById
 } from "../services/google-sheet.service.js";
 
+import {
+  isNonEmptyString,
+  isValidSlug,
+  toPositiveNumber
+} from "../utils/validate.js";
+
 /* =========================================================
    SHEET CONFIG
 ========================================================= */
 const SHEET_NAME = "Kits";
+
+/* Only these fields may be updated — before this fix the whole
+   request body was passed to the sheet, so a caller could
+   overwrite the id or inject extra columns. */
+const UPDATABLE_FIELDS = ["name", "slug", "price", "description", "status"];
 
 /* =========================================================
    GET ALL KITS (PUBLIC)
@@ -39,7 +50,7 @@ export const getKitBySlug = async (req, res) => {
     const { slug } = req.params;
 
     const kits = await getAllRows(SHEET_NAME);
-    const kit = kits.find(k => k.slug === slug);
+    const kit = kits.find((k) => k.slug === slug);
 
     if (!kit) {
       return res.status(404).json({
@@ -67,19 +78,26 @@ export const createKit = async (req, res) => {
   try {
     const { name, slug, price, description } = req.body;
 
-    if (!name || !slug || !price) {
+    const cleanPrice = toPositiveNumber(price);
+    if (
+      !isNonEmptyString(name, 100) ||
+      !isValidSlug(slug) ||
+      cleanPrice === null ||
+      (description !== undefined && !isNonEmptyString(description, 1000))
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Required fields missing"
+        message:
+          "Valid name, URL-safe slug (lowercase letters, numbers, hyphens) and positive price are required."
       });
     }
 
     const newKit = {
-      id: uuidv4(),
-      name,
+      id: randomUUID(),
+      name: name.trim(),
       slug,
-      price,
-      description: description || "",
+      price: cleanPrice,
+      description: description ? description.trim() : "",
       status: "ACTIVE",
       createdAt: new Date().toISOString()
     };
@@ -106,7 +124,43 @@ export const createKit = async (req, res) => {
 export const updateKit = async (req, res) => {
   try {
     const { id } = req.params;
-    const updateData = req.body;
+
+    const updateData = {};
+    for (const field of UPDATABLE_FIELDS) {
+      if (req.body[field] === undefined) continue;
+      if (field === "price") {
+        const cleanPrice = toPositiveNumber(req.body.price);
+        if (cleanPrice === null) {
+          return res.status(400).json({
+            success: false,
+            message: "Price must be a positive number."
+          });
+        }
+        updateData.price = cleanPrice;
+      } else if (field === "slug") {
+        if (!isValidSlug(req.body.slug)) {
+          return res.status(400).json({
+            success: false,
+            message: "Slug must be lowercase letters, numbers and hyphens."
+          });
+        }
+        updateData.slug = req.body.slug;
+      } else if (isNonEmptyString(req.body[field], 1000)) {
+        updateData[field] = req.body[field].trim();
+      } else {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid value for ${field}.`
+        });
+      }
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "No valid fields to update."
+      });
+    }
 
     await updateRowById(SHEET_NAME, id, updateData);
 
