@@ -39,9 +39,14 @@ export const getOrderPaymentDetails = ({
   totalAmount,
   paymentType
 }) => {
-  if (!totalAmount || totalAmount <= 0) {
+  // Coerce numeric strings ("1500") to a real number first —
+  // before this fix a string amount passed the check and
+  // arithmetic on it depended on implicit coercion.
+  const cleanTotal = Number(totalAmount);
+  if (!Number.isFinite(cleanTotal) || cleanTotal <= 0) {
     throw new Error("Invalid total amount");
   }
+  totalAmount = cleanTotal;
 
   if (paymentType === "PARTIAL") {
     return {

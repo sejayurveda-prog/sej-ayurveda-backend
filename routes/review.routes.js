@@ -7,8 +7,8 @@ import {
   deleteReview
 } from "../controllers/review.controller.js";
 
-/* ADMIN MIDDLEWARE */
-import { protectAdmin } from "../middlewares/admin.middleware.js";
+/* ADMIN MIDDLEWARE — unified, see middlewares/auth.middleware.js */
+import { protectAdmin } from "../middlewares/auth.middleware.js";
 
 const router = express.Router();
 

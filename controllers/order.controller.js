@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 import {
   createRazorpayOrder,
   verifyPaymentSignature,
@@ -11,13 +11,33 @@ import {
   updateRowById
 } from "../services/google-sheet.service.js";
 
-/* =========================================================
-   GOOGLE SHEET CONFIG
-========================================================= */
-const SHEET_NAME = "Orders";
+import ENV from "../config/env.js";
+
+import {
+  normalizeIndianPhone,
+  isNonEmptyString,
+  toPositiveNumber,
+  PAYMENT_TYPES,
+  ORDER_STATUSES
+} from "../utils/validate.js";
 
 /* =========================================================
-   CREATE ORDER (PARTIAL ₹150 OR FULL)
+   GOOGLE SHEET CONFIG
+   NOTE: the Orders sheet uses "OrderID" (not "id") as its ID
+   column. updateRowById must be told that — before this fix
+   it searched for an "id" header, so every order update
+   (payment verify, status change) failed with
+   "ID column not found".
+========================================================= */
+const SHEET_NAME = "Orders";
+const ID_COLUMN = "OrderID";
+
+/* =========================================================
+   CREATE ORDER (PARTIAL OR FULL)
+   Prices are NOT changed here. TODO(Sumit — 2026-12-17):
+   code advance is 150 but ORD-001 actually took 100 advance
+   on a 1500 total. Confirm the correct advance before
+   showing prices on the website.
 ========================================================= */
 export const createOrder = async (req, res) => {
   try {
@@ -30,20 +50,41 @@ export const createOrder = async (req, res) => {
       address
     } = req.body;
 
-    if (!name || !phone || !kitName || !totalAmount || !paymentType) {
+    const cleanPhone = normalizeIndianPhone(phone);
+    const cleanTotal = toPositiveNumber(totalAmount);
+
+    if (
+      !isNonEmptyString(name, 100) ||
+      !cleanPhone ||
+      !isNonEmptyString(kitName, 100) ||
+      cleanTotal === null ||
+      !PAYMENT_TYPES.includes(paymentType) ||
+      (address !== undefined && !isNonEmptyString(address, 500))
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Required fields missing"
+        message:
+          "Valid name, 10-digit mobile number, kit name, positive total amount and payment type (PARTIAL/FULL) are required."
+      });
+    }
+
+    if (
+      paymentType === "PARTIAL" &&
+      cleanTotal <= ENV.ORDER_ADVANCE_AMOUNT
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: `Partial payment needs a total above the advance of ${ENV.ORDER_ADVANCE_AMOUNT}.`
       });
     }
 
     // Calculate payment safely (backend-controlled)
     const paymentDetails = getOrderPaymentDetails({
-      totalAmount,
+      totalAmount: cleanTotal,
       paymentType
     });
 
-    const orderId = uuidv4();
+    const orderId = randomUUID();
 
     // Create Razorpay order only for prepaid amount
     const razorpayOrder = await createRazorpayOrder({
@@ -59,15 +100,15 @@ export const createOrder = async (req, res) => {
     // Save initial order in Google Sheet
     const orderRow = {
       OrderID: orderId,
-      Name: name,
-      Phone: phone,
-      KitName: kitName,
-      TotalAmount: totalAmount,
+      Name: name.trim(),
+      Phone: cleanPhone,
+      KitName: kitName.trim(),
+      TotalAmount: cleanTotal,
       PaidAmount: paymentDetails.paidAmount,
       DueAmount: paymentDetails.dueAmount,
       PaymentType: paymentType,
       PaymentStatus: "PENDING",
-      Address: address || "",
+      Address: address ? address.trim() : "",
       Status: "CREATED",
       CreatedAt: new Date().toISOString()
     };
@@ -79,7 +120,6 @@ export const createOrder = async (req, res) => {
       message: "Order created. Proceed to payment.",
       razorpayOrder
     });
-
   } catch (error) {
     console.error("Create order error:", error.message);
     res.status(500).json({
@@ -127,17 +167,21 @@ export const verifyOrderPayment = async (req, res) => {
     }
 
     // Update order in Google Sheet
-    await updateRowById(SHEET_NAME, orderId, {
-      PaymentStatus: "PAID",
-      Status: "CONFIRMED",
-      TransactionId: razorpay_payment_id
-    });
+    await updateRowById(
+      SHEET_NAME,
+      orderId,
+      {
+        PaymentStatus: "PAID",
+        Status: "CONFIRMED",
+        TransactionId: razorpay_payment_id
+      },
+      ID_COLUMN
+    );
 
     res.json({
       success: true,
       message: "Payment verified and order confirmed"
     });
-
   } catch (error) {
     console.error("Verify order payment error:", error.message);
     res.status(500).json({
@@ -152,16 +196,21 @@ export const verifyOrderPayment = async (req, res) => {
 ========================================================= */
 export const getUserOrders = async (req, res) => {
   try {
-    const { phone } = req.params;
+    const phone = normalizeIndianPhone(req.params.phone);
+    if (!phone) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid 10-digit mobile number required"
+      });
+    }
 
     const orders = await getAllRows(SHEET_NAME);
-    const userOrders = orders.filter(o => o.Phone === phone);
+    const userOrders = orders.filter((o) => o.Phone === phone);
 
     res.json({
       success: true,
       data: userOrders
     });
-
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -181,7 +230,6 @@ export const getAllOrders = async (req, res) => {
       success: true,
       data: orders
     });
-
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -198,15 +246,19 @@ export const updateOrderStatus = async (req, res) => {
     const { id } = req.params;
     const { status } = req.body;
 
-    await updateRowById(SHEET_NAME, id, {
-      Status: status
-    });
+    if (!ORDER_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Status must be one of: ${ORDER_STATUSES.join(", ")}`
+      });
+    }
+
+    await updateRowById(SHEET_NAME, id, { Status: status }, ID_COLUMN);
 
     res.json({
       success: true,
       message: "Order status updated"
     });
-
   } catch (error) {
     res.status(500).json({
       success: false,
